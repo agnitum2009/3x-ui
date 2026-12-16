@@ -4,9 +4,42 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
+
+func TestClientSessionPeakSurvivesRestartAndLowerSamples(t *testing.T) {
+	setupBulkDB(t)
+	db := database.GetDB()
+	if err := db.Create(&model.ClientRecord{Email: "alice", SessionLimit: 400}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var monitor sessionMonitor
+	sample := map[string]xray.SessionCounts{"alice": {Active: 2, Peak: 12}}
+	if err := monitor.record(sample); err != nil {
+		t.Fatal(err)
+	}
+	row := toClientSlim(ClientWithAttachments{ClientRecord: model.ClientRecord{Email: "alice"}}, sample)
+	if row.ActiveSessions == nil || *row.ActiveSessions != 2 || row.SessionPeak != 12 {
+		t.Fatalf("unexpected live session counts: %+v", row)
+	}
+	var restarted sessionMonitor
+	for _, peak := range []int64{3, 0, 17} {
+		users := map[string]xray.SessionCounts{"alice": {Peak: peak}}
+		if err := restarted.record(users); err != nil {
+			t.Fatal(err)
+		}
+		var stored model.ClientRecord
+		if err := db.First(&stored, "email = ?", "alice").Error; err != nil {
+			t.Fatal(err)
+		}
+		row = toClientSlim(ClientWithAttachments{ClientRecord: stored}, nil)
+		if row.ActiveSessions != nil || row.SessionLimit != 400 || row.SessionPeak != max(12, peak) {
+			t.Fatalf("unexpected stored limits after peak %d: %+v", peak, row)
+		}
+	}
+}
 
 func TestClientWithAttachmentsMarshalJSONIncludesExtras(t *testing.T) {
 	c := ClientWithAttachments{

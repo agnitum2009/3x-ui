@@ -130,23 +130,33 @@ func (l *Local) RemoveUser(_ context.Context, ib *model.Inbound, email string) e
 	})
 }
 
+// XrayUser builds the gRPC payload for every live add or replacement. The
+// runtime does not reread the saved inbound JSON when a user is hot-applied.
+func XrayUser(client *model.Client, cipher string) map[string]any {
+	return map[string]any{
+		"email":          client.Email,
+		"id":             client.ID,
+		"security":       client.Security,
+		"flow":           client.Flow,
+		"auth":           client.Auth,
+		"password":       client.Password,
+		"cipher":         cipher,
+		"publicKey":      client.PublicKey,
+		"allowedIPs":     client.AllowedIPs,
+		"preSharedKey":   client.PreSharedKey,
+		"keepAlive":      wgKeepAlive(client.KeepAlive),
+		"upSpeedLimit":   client.UpSpeedLimit,
+		"downSpeedLimit": client.DownSpeedLimit,
+		"sessionLimit":   uint64(client.SessionLimit),
+		"deviceLimit":    client.LimitIP,
+	}
+}
+
 func (l *Local) AddClient(ctx context.Context, ib *model.Inbound, client model.Client) error {
 	if !client.Enable {
 		return nil
 	}
-	user := map[string]any{
-		"email":        client.Email,
-		"id":           client.ID,
-		"security":     client.Security,
-		"flow":         client.Flow,
-		"auth":         client.Auth,
-		"password":     client.Password,
-		"publicKey":    client.PublicKey,
-		"allowedIPs":   client.AllowedIPs,
-		"preSharedKey": client.PreSharedKey,
-		"keepAlive":    wgKeepAlive(client.KeepAlive),
-	}
-	return l.AddUser(ctx, ib, user)
+	return l.AddUser(ctx, ib, XrayUser(&client, ""))
 }
 
 func (l *Local) DeleteUser(ctx context.Context, ib *model.Inbound, email string) error {
@@ -172,22 +182,7 @@ func (l *Local) UpdateUser(ctx context.Context, ib *model.Inbound, oldEmail stri
 			return err
 		}
 	}
-	if !payload.Enable {
-		return nil
-	}
-	user := map[string]any{
-		"email":        payload.Email,
-		"id":           payload.ID,
-		"security":     payload.Security,
-		"flow":         payload.Flow,
-		"auth":         payload.Auth,
-		"password":     payload.Password,
-		"publicKey":    payload.PublicKey,
-		"allowedIPs":   payload.AllowedIPs,
-		"preSharedKey": payload.PreSharedKey,
-		"keepAlive":    wgKeepAlive(payload.KeepAlive),
-	}
-	return l.AddUser(ctx, ib, user)
+	return l.AddClient(ctx, ib, payload)
 }
 
 func wgKeepAlive(seconds int) string {

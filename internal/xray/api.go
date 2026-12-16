@@ -643,6 +643,21 @@ func buildUserAccount(protocolName string, user map[string]any) (*serial.TypedMe
 	}
 }
 
+func userDeviceLimit(user map[string]any) (uint32, error) {
+	key := "deviceLimit"
+	if _, fromPanel := user["limitIp"]; fromPanel {
+		key = "limitIp"
+	}
+	limit, err := getOptionalUserUint64(user, key)
+	if err != nil {
+		return 0, err
+	}
+	if limit > math.MaxUint32 {
+		return 0, fmt.Errorf("invalid numeric user field %q: %d overflows uint32", key, limit)
+	}
+	return uint32(limit), nil
+}
+
 // AddUser adds a user to an inbound in the Xray core using the specified protocol and user data.
 func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]any) error {
 	userEmail, err := getRequiredUserString(user, "email")
@@ -680,12 +695,9 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]an
 	if downSpeedLimit == 0 {
 		downSpeedLimit = speedLimit
 	}
-	deviceLimit64, err := getOptionalUserUint64(user, "deviceLimit")
+	deviceLimit, err := userDeviceLimit(user)
 	if err != nil {
 		return err
-	}
-	if deviceLimit64 > math.MaxUint32 {
-		return fmt.Errorf("invalid numeric user field %q: %d overflows uint32", "deviceLimit", deviceLimit64)
 	}
 	sessionLimit64, err := getOptionalUserUint64(user, "sessionLimit")
 	if err != nil {
@@ -708,7 +720,7 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]an
 				SpeedLimit:     downSpeedLimit,
 				UpSpeedLimit:   upSpeedLimit,
 				DownSpeedLimit: downSpeedLimit,
-				DeviceLimit:    uint32(deviceLimit64),
+				DeviceLimit:    deviceLimit,
 				SessionLimit:   uint32(sessionLimit64),
 			},
 		}),

@@ -16,22 +16,24 @@ import (
 // so the list payload stays compact even when the panel manages thousands
 // of clients. Modals that need the full record still call /get/:email.
 type ClientSlim struct {
-	Email      string              `json:"email"`
-	SubID      string              `json:"subId"`
-	Enable     bool                `json:"enable"`
-	TotalGB    int64               `json:"totalGB"`
-	ExpiryTime int64               `json:"expiryTime"`
-	LimitIP    int                 `json:"limitIp"`
-	UpSpeedLimit   uint64 `json:"upSpeedLimit"`
-	DownSpeedLimit uint64 `json:"downSpeedLimit"`
-	SessionLimit   uint32 `json:"sessionLimit"`
-	Reset      int                 `json:"reset"`
-	Group      string              `json:"group,omitempty"`
-	Comment    string              `json:"comment,omitempty"`
-	InboundIds []int               `json:"inboundIds"`
-	Traffic    *xray.ClientTraffic `json:"traffic,omitempty"`
-	CreatedAt  int64               `json:"createdAt"`
-	UpdatedAt  int64               `json:"updatedAt"`
+	Email          string              `json:"email"`
+	SubID          string              `json:"subId"`
+	Enable         bool                `json:"enable"`
+	TotalGB        int64               `json:"totalGB"`
+	ExpiryTime     int64               `json:"expiryTime"`
+	LimitIP        int                 `json:"limitIp"`
+	UpSpeedLimit   uint64              `json:"upSpeedLimit"`
+	DownSpeedLimit uint64              `json:"downSpeedLimit"`
+	SessionLimit   uint32              `json:"sessionLimit"`
+	ActiveSessions *int64              `json:"activeSessions,omitempty"`
+	SessionPeak    int64               `json:"sessionPeak"`
+	Reset          int                 `json:"reset"`
+	Group          string              `json:"group,omitempty"`
+	Comment        string              `json:"comment,omitempty"`
+	InboundIds     []int               `json:"inboundIds"`
+	Traffic        *xray.ClientTraffic `json:"traffic,omitempty"`
+	CreatedAt      int64               `json:"createdAt"`
+	UpdatedAt      int64               `json:"updatedAt"`
 }
 
 // ClientPageParams are the query params accepted by /panel/api/clients/list/paged.
@@ -202,9 +204,10 @@ func (s *ClientService) ListPaged(inboundSvc *InboundService, settingSvc *Settin
 	}
 	pageRows := filtered[start:end]
 
+	sessions := CurrentSessions()
 	items := make([]ClientSlim, 0, len(pageRows))
 	for _, c := range pageRows {
-		items = append(items, toClientSlim(c))
+		items = append(items, toClientSlim(c, sessions))
 	}
 
 	groupRows, gErr := s.ListGroups()
@@ -266,7 +269,14 @@ func buildClientsSummary(all []ClientWithAttachments, onlineSet map[string]struc
 	return s
 }
 
-func toClientSlim(c ClientWithAttachments) ClientSlim {
+func toClientSlim(c ClientWithAttachments, sessions map[string]xray.SessionCounts) ClientSlim {
+	var active *int64
+	peak := c.SessionPeak
+	if sessions != nil {
+		counts := sessions[c.Email]
+		active = &counts.Active
+		peak = max(peak, counts.Peak)
+	}
 	return ClientSlim{
 		Email:      c.Email,
 		SubID:      c.SubID,
@@ -279,13 +289,15 @@ func toClientSlim(c ClientWithAttachments) ClientSlim {
 		UpSpeedLimit:   c.UpSpeedLimit,
 		DownSpeedLimit: model.DownSpeedLimitFromRecord(&c.ClientRecord),
 		SessionLimit:   c.SessionLimit,
-		Reset:      c.Reset,
-		Group:      c.Group,
-		Comment:    c.Comment,
-		InboundIds: c.InboundIds,
-		Traffic:    c.Traffic,
-		CreatedAt:  c.CreatedAt,
-		UpdatedAt:  c.UpdatedAt,
+		ActiveSessions: active,
+		SessionPeak:    peak,
+		Reset:          c.Reset,
+		Group:          c.Group,
+		Comment:        c.Comment,
+		InboundIds:     c.InboundIds,
+		Traffic:        c.Traffic,
+		CreatedAt:      c.CreatedAt,
+		UpdatedAt:      c.UpdatedAt,
 	}
 }
 

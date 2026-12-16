@@ -79,33 +79,35 @@ func (j *XrayTrafficJob) Run() {
 	// and would otherwise make a client active only on a remote node appear
 	// online on local inbounds.
 	activeEmails := make([]string, 0, len(clientTraffics))
-	deltaActive := make(map[string]bool, len(clientTraffics))
+	seen := make(map[string]bool, len(clientTraffics))
 	for _, ct := range clientTraffics {
 		if ct != nil && ct.Up+ct.Down > 0 {
 			activeEmails = append(activeEmails, ct.Email)
-			deltaActive[ct.Email] = true
+			seen[ct.Email] = true
 		}
 	}
-	// When the core supports the online-stats API, union in connection-based
-	// onlines. Neither signal alone covers everything: an idle-but-connected
-	// client moves no bytes between polls (the delta heuristic's blind spot),
-	// while a short-lived connection can close before this poll yet still show
-	// in the delta. Older cores fall back to deltas alone.
+	connected := func(email string) {
+		if !seen[email] {
+			seen[email] = true
+			activeEmails = append(activeEmails, email)
+		}
+	}
+	deltaCount := len(activeEmails)
+	sessions := service.CurrentSessions()
+	for email, counts := range sessions {
+		if counts.Active > 0 {
+			connected(email)
+		}
+	}
 	if onlineUsers, apiMode, ouErr := j.xrayService.GetOnlineUsers(); ouErr != nil {
 		logger.Debug("get online users from xray api failed:", ouErr)
 	} else if apiMode {
-		idleOnline := make([]string, 0, len(onlineUsers))
 		for _, u := range onlineUsers {
-			if !deltaActive[u.Email] {
-				activeEmails = append(activeEmails, u.Email)
-				idleOnline = append(idleOnline, u.Email)
-			}
+			connected(u.Email)
 		}
-		// The traffic path only bumps last_online on a non-zero delta; keep the
-		// column fresh for clients kept online purely by a live connection.
-		if err := j.inboundService.BumpClientsLastOnline(idleOnline); err != nil {
-			logger.Warning("bump last online for connected clients failed:", err)
-		}
+	}
+	if err := j.inboundService.BumpClientsLastOnline(activeEmails[deltaCount:]); err != nil {
+		logger.Warning("bump last online for connected clients failed:", err)
 	}
 	// Pair the email signal with the inbound tags that moved bytes this poll.
 	// Xray's user>>>email counter aggregates across every inbound a client is
@@ -170,6 +172,7 @@ func (j *XrayTrafficJob) Run() {
 	websocket.BroadcastTraffic(map[string]any{
 		"traffics":       traffics,
 		"clientTraffics": clientTraffics,
+		"sessions":       sessions,
 		"onlineClients":  onlineClients,
 		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
 		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),

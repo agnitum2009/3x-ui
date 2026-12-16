@@ -704,11 +704,12 @@ export class SizeFormatter {
     return Math.round((bytes / SizeFormatter.ONE_MB) * 10) / 10;
   }
 
-  // Formats an MB/s value for display, keeping one decimal place. Used by the
-  // client list's speed-limit cell where the value is already in MB/s.
-  static speedMBpsFormat(mbps: number | null | undefined): string {
-    if (!mbps || !Number.isFinite(mbps) || mbps <= 0) return '0';
-    return (Math.round(mbps * 10) / 10).toString() + ' MB/s';
+  static speedMBpsFormat(bytes: number | null | undefined): string {
+    if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0';
+    const mbps = SizeFormatter.speedBytesToMBps(bytes);
+    return Math.round(mbps * SizeFormatter.ONE_MB) === bytes
+      ? `${mbps} MB/s`
+      : SizeFormatter.speedFormat(bytes);
   }
 }
 

@@ -113,6 +113,29 @@ func TestClientRecordMarshalJSONNestsReverse(t *testing.T) {
 	}
 }
 
+func TestClientRecordMarshalJSONEffectiveDownlink(t *testing.T) {
+	for _, tc := range []struct{ legacy, down, want uint64 }{
+		{10 << 20, 0, 10 << 20},
+		{10 << 20, 5 << 20, 5 << 20},
+		{0, 0, 0},
+	} {
+		rec := ClientRecord{SpeedLimit: tc.legacy, DownSpeedLimit: tc.down}
+		data, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var client struct {
+			DownSpeedLimit uint64 `json:"downSpeedLimit"`
+		}
+		if err := json.Unmarshal(data, &client); err != nil {
+			t.Fatal(err)
+		}
+		if client.DownSpeedLimit != tc.want {
+			t.Errorf("legacy=%d down=%d: edit form receives %d, want %d", tc.legacy, tc.down, client.DownSpeedLimit, tc.want)
+		}
+	}
+}
+
 func TestClientRecordMarshalJSONEmptyReverseIsNull(t *testing.T) {
 	rec := ClientRecord{Id: 1, Email: "alice@example.com"}
 	out, err := json.Marshal(rec)

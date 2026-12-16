@@ -12,13 +12,17 @@
   so `git merge origin/main` works normally. (The old customization branch had
   a detached history — that was fixed by rebuilding on top of v3.5.0.)
 
-## What's customized (3 features, all absent from upstream)
+## What's customized (4 features, all absent from upstream)
 
 1. **Per-direction speed limits** — separate upload/download caps per client
    (`upSpeedLimit` / `downSpeedLimit`, MB/s in UI, bytes/s in xray config).
 2. **Per-client session limits** — max concurrent proxied links per client
    (`sessionLimit`, integer; 0 = unlimited).
-3. **QR/share links use the configured public endpoint** — `preferPublicHost`
+3. **Live session counters and peak statistics** — the client list shows
+   real-time `active / limit` per client plus a persisted high-water mark
+   (`sessionPeak`, survives restarts); counted by the forked core at
+   connection admission, sampled by the panel every 5s.
+4. **QR/share links use the configured public endpoint** — `preferPublicHost`
    prefers the configured Sub/Web Domain unconditionally so links work even
    when the panel is managed over localhost/internal addresses.
 

@@ -162,6 +162,22 @@
   background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
 }
 
+.client-sessions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ant-color-text-secondary);
+}
+
+.client-sessions.compact {
+  flex-flow: row wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .client-card-speed {
   margin-top: 6px;
   font-size: 12px;

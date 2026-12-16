@@ -170,6 +170,41 @@ Trusted admin:        0 for unlimited
 
 Do not set very low values for developer machines. Five Codex sessions plus browsers, instant messaging, package downloads, and background sync can easily reach 80-200 active connections during bursts.
 
+### Live session counters and peak statistics
+
+The client list shows two extra read-only values per client:
+
+- **Active sessions** (`activeSessions`): concurrent proxied links counted
+  by the forked Xray core at admission time. The core registers one counter
+  pair per client email (`sessions>>>active>>>email` and
+  `sessions>>>peak>>>email`) and the panel samples them on the traffic
+  poll cadence (@every 5s) through the stats `QueryStats` API. A row shows
+  `active / limit`, e.g. `2 / 400`; `∞` means unlimited.
+- **Session peak** (`sessionPeak`): high-water mark of active sessions.
+  The panel persists it in the `session_peak` column of `clients`, so it
+  survives panel/Xray restarts; the in-core peak counter is only a runtime
+  upper bound and resets when the core restarts. Rejected-over-limit
+  connections never count into either value.
+
+Behavioral notes:
+
+- Active counts are sampled, not pushed: a connection that opens and closes
+  inside one 5s poll window still raises the peak but may never appear as
+  active. After the panel or core restarts, the first sample lands within
+  one poll interval; until then the REST payload carries `null` and the UI
+  renders `— / <limit>`.
+- Stock (unforked) Xray cores simply never emit the `sessions>>>` counters:
+  the panel degrades to `activeSessions: null` and `—` in the UI with no
+  errors, while the persisted peak keeps rendering.
+- The same session signal feeds online detection: a connected-but-idle
+  client (no traffic between polls) stays "online", closing the gap of the
+  pure traffic-delta heuristic.
+
+Verified on the v3.5.0 build (loopback VLESS, raw-socket harness): 7 parallel
+links admitted with `sessionLimit: 400` show `2 / 400` after 5 of them close
+and `历史峰值: 7`; `sessionLimit: 2` rejects the 3rd link at admission and the
+count stays `2 / 2`; peaks 7/4/2 survive a full panel+Xray restart.
+
 ## Upgrade guide for an already installed 3x-ui website
 
 This guide assumes the common Linux installation layout:

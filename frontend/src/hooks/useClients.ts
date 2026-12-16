@@ -531,6 +531,9 @@ export function useClients() {
       totalGB: base.totalGB || 0,
       expiryTime: base.expiryTime || 0,
       limitIp: base.limitIp || 0,
+      upSpeedLimit: base.upSpeedLimit || 0,
+      downSpeedLimit: base.downSpeedLimit || 0,
+      sessionLimit: base.sessionLimit || 0,
       tgId: Number(base.tgId) || 0,
       reset: Number(base.reset) || 0,
       group: base.group || '',
@@ -553,9 +556,26 @@ export function useClients() {
     const p = payload as {
       onlineClients?: string[];
       clientTraffics?: { email: string; up: number; down: number }[];
+      sessions?: Record<string, { active: number; peak: number }> | null;
     };
     if (Array.isArray(p.onlineClients)) {
       queryClient.setQueryData(keys.clients.onlines(), p.onlineClients);
+    }
+    const sessions = p.sessions;
+    if (sessions !== undefined) {
+      queryClient.setQueryData<ClientPageResponse>(keys.clients.list(queryRef.current), (prev) => {
+        if (!prev) return prev;
+        let items: ClientRecord[] | undefined;
+        prev.items.forEach((row, index) => {
+          const live = sessions?.[row.email];
+          const activeSessions = sessions === null ? undefined : (live?.active ?? 0);
+          const sessionPeak = Math.max(row.sessionPeak ?? 0, live?.peak ?? 0);
+          if (activeSessions === row.activeSessions && sessionPeak === row.sessionPeak) return;
+          items ??= prev.items.slice();
+          items[index] = { ...row, activeSessions, sessionPeak };
+        });
+        return items ? { ...prev, items } : prev;
+      });
     }
     if (Array.isArray(p.clientTraffics)) {
       const next: Record<string, ClientSpeedEntry> = {};

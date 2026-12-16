@@ -866,12 +866,13 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 				if push {
 					payload := inbound
 					pushable := true
-					if inbound.Protocol == model.MTProto {
+					if inbound.Protocol == model.MTProto || len(clients) > 0 {
 						if built, bErr := s.buildRuntimeInboundForAPI(tx, inbound); bErr == nil {
 							payload = built
 						} else {
 							logger.Debug("Unable to prepare runtime inbound config:", bErr)
 							pushable = false
+							needRestart = inbound.Protocol != model.MTProto
 						}
 					}
 					if pushable {
@@ -1431,6 +1432,10 @@ func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.I
 			continue
 		}
 
+		if limit, ok := c["limitIp"]; ok && inbound.Protocol != model.MTProto {
+			c["deviceLimit"] = limit
+			delete(c, "limitIp")
+		}
 		finalClients = append(finalClients, c)
 	}
 

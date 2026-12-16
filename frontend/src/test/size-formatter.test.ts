@@ -18,6 +18,25 @@ describe('SizeFormatter.sizeFormat', () => {
   });
 });
 
+describe('SizeFormatter.speedMBpsFormat', () => {
+  it.each([
+    [0.1, 104_858, '0.1 MB/s'],
+    [10, 10_485_760, '10 MB/s'],
+    [10.5, 11_010_048, '10.5 MB/s'],
+    [1000, 1_048_576_000, '1000 MB/s'],
+  ] as const)('round-trips %s MB/s between editor, API and list', (input, stored, label) => {
+    expect(SizeFormatter.speedMBpsToBytes(input)).toBe(stored);
+    expect(SizeFormatter.speedBytesToMBps(stored)).toBe(input);
+    expect(SizeFormatter.speedMBpsFormat(stored)).toBe(label);
+  });
+
+  it('does not round imported limits to zero or a different tenth of a MB/s', () => {
+    expect(SizeFormatter.speedMBpsFormat(1024)).toBe('1.00 KB/s');
+    expect(SizeFormatter.speedMBpsFormat(65_536)).toBe('64.00 KB/s');
+    expect(SizeFormatter.speedMBpsFormat(1_310_720)).toBe('1.25 MB/s');
+  });
+});
+
 describe('SizeFormatter.speedFormat', () => {
   it('formats zero and negative values', () => {
     expect(SizeFormatter.speedFormat(0)).toBe('0 B/s');

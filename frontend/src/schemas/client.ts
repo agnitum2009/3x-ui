@@ -27,6 +27,8 @@ export const ClientRecordSchema = z.object({
   upSpeedLimit: z.number().min(0).optional(),
   downSpeedLimit: z.number().min(0).optional(),
   sessionLimit: z.number().int().min(0).optional(),
+  activeSessions: z.number().int().min(0).optional(),
+  sessionPeak: z.number().int().min(0).optional(),
   tgId: z.union([z.number(), z.string()]).optional(),
   group: z.string().optional(),
   comment: z.string().optional(),

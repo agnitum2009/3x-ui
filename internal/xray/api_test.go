@@ -3,7 +3,46 @@ package xray
 import (
 	"strings"
 	"testing"
+
+	statsService "github.com/xtls/xray-core/app/stats/command"
 )
+
+func TestParseSessionStatsDistinguishesUnsupportedAndIdle(t *testing.T) {
+	if got := parseSessionStats(nil); got != nil {
+		t.Fatalf("old core reported a live sample: %v", got)
+	}
+	stats := []*statsService.Stat{{Name: "sessions>>>version", Value: 1}}
+	if got := parseSessionStats(stats); got == nil || len(got) != 0 {
+		t.Fatalf("idle sample = %#v", got)
+	}
+	stats = append(stats,
+		&statsService.Stat{Name: "sessions>>>peak>>>alice", Value: 11},
+		&statsService.Stat{Name: "sessions>>>active>>>alice", Value: 3},
+	)
+	if got := parseSessionStats(stats)["alice"]; got.Active != 3 || got.Peak != 11 {
+		t.Fatalf("incorrect session counts: %+v", got)
+	}
+}
+
+func TestUserDeviceLimit(t *testing.T) {
+	for _, tc := range []struct {
+		user map[string]any
+		want uint32
+	}{
+		{map[string]any{"limitIp": float64(2)}, 2},
+		{map[string]any{"deviceLimit": 4}, 4},
+		{map[string]any{"limitIp": 0, "deviceLimit": 4}, 0},
+		{map[string]any{}, 0},
+	} {
+		got, err := userDeviceLimit(tc.user)
+		if err != nil || got != tc.want {
+			t.Errorf("userDeviceLimit(%v) = %d, %v; want %d", tc.user, got, err, tc.want)
+		}
+	}
+	if _, err := userDeviceLimit(map[string]any{"limitIp": uint64(1 << 32)}); err == nil || !strings.Contains(err.Error(), "overflows uint32") {
+		t.Errorf("expected IP limit overflow error, got %v", err)
+	}
+}
 
 func TestGetRequiredUserString_Present(t *testing.T) {
 	user := map[string]any{"email": "alice@example.com"}

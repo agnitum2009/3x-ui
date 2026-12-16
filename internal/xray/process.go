@@ -531,6 +531,10 @@ func (p *process) Start() (err error) {
 	}
 
 	cmd := exec.CommandContext(context.Background(), GetBinaryPath(), "-c", configPath)
+	if runtime.GOOS == "linux" {
+		/* Vision's splice fast path bypasses the download limiter, including limits set after startup. */
+		cmd.Env = append(os.Environ(), "XRAY_BUF_SPLICE=disable")
+	}
 	cmd.Stdout = p.logWriter
 	cmd.Stderr = p.logWriter
 

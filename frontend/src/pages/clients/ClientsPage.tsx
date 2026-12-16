@@ -192,6 +192,22 @@ function sortValueFor(column: string | null, order: 'ascend' | 'descend' | null)
   return `${column}:${order}`;
 }
 
+function ClientSessions({ client, compact = false }: { client: ClientRecord; compact?: boolean }) {
+  const { t } = useTranslation();
+  const { activeSessions, sessionPeak, sessionLimit = 0 } = client;
+  const capped = sessionLimit > 0 && activeSessions != null && activeSessions >= sessionLimit;
+  const peak = activeSessions == null && !sessionPeak ? '—' : sessionPeak;
+  return (
+    <div className={compact ? 'client-sessions compact' : 'client-sessions'}>
+      {compact && <span>{t('pages.clients.sessionLimitShort')}</span>}
+      <Tag color={capped ? 'warning' : activeSessions ? 'blue' : 'default'} style={{ margin: 0 }}>
+        <bdi dir="ltr">{activeSessions ?? '—'} / {sessionLimit || '∞'}</bdi>
+      </Tag>
+      <span>{t('pages.clients.sessionPeak')}: {peak}</span>
+    </div>
+  );
+}
+
 export default function ClientsPage() {
   const { t } = useTranslation();
   const { isDark, isUltra, antdThemeConfig } = useTheme();
@@ -923,7 +939,6 @@ export default function ClientsPage() {
       render: (_v, record) => {
         const up = Number(record.upSpeedLimit) || 0;
         const down = Number(record.downSpeedLimit) || 0;
-        const sessions = Number(record.sessionLimit) || 0;
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'center' }}>
             <Tag color={up > 0 ? 'purple' : 'default'} style={{ margin: 0 }}>
@@ -932,12 +947,16 @@ export default function ClientsPage() {
             <Tag color={down > 0 ? 'purple' : 'default'} style={{ margin: 0 }}>
               {t('pages.clients.downSpeedLimitShort')}: {down > 0 ? SizeFormatter.speedMBpsFormat(down) : t('unlimited')}
             </Tag>
-            <Tag color={sessions > 0 ? 'blue' : 'default'} style={{ margin: 0 }}>
-              {t('pages.clients.sessionLimitShort')}: {sessions > 0 ? sessions : t('unlimited')}
-            </Tag>
           </div>
         );
       },
+    },
+    {
+      title: t('pages.clients.sessionLimitShort'),
+      key: 'sessions',
+      width: 150,
+      align: 'center',
+      render: (_v, record) => <ClientSessions client={record} />,
     },
     {
       title: t('pages.clients.remaining'),
@@ -1340,7 +1359,7 @@ export default function ClientsPage() {
                           rowSelection={rowSelection}
                           pagination={tablePagination}
                           size="small"
-                          scroll={{ x: 1200 }}
+                          scroll={{ x: 1350 }}
                           onChange={onTableChange}
                           locale={{
                             emptyText: (
@@ -1465,6 +1484,7 @@ export default function ClientsPage() {
                                     enabled={row.enable}
                                     trafficDiff={trafficDiff}
                                   />
+                                  <ClientSessions compact client={row} />
                                   {(() => {
                                     const speed = clientSpeed[row.email];
                                     if (!isActiveSpeed(speed)) return null;

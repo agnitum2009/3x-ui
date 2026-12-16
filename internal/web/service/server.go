@@ -217,8 +217,12 @@ func (s *ServerService) GetFail2banStatus() Fail2banStatus {
 	return Fail2banStatus{
 		Enabled:   enabled,
 		Installed: installed,
-		Usable:    enabled && installed,
-		Windows:   runtime.GOOS == "windows",
+		// Usable is always true: the custom Xray fork enforces deviceLimit at
+		// the dispatcher level (per-email unique-IP cap), independent of the
+		// optional Fail2ban layer.  Keeping Installed accurate lets the UI still
+		// surface Fail2ban presence for the extra blocking path.
+		Usable:  true,
+		Windows: runtime.GOOS == "windows",
 	}
 }
 

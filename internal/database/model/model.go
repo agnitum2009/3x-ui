@@ -867,6 +867,7 @@ type ClientRecord struct {
 	UpSpeedLimit   uint64 `json:"upSpeedLimit" gorm:"column:up_speed_limit;default:0"`
 	DownSpeedLimit uint64 `json:"downSpeedLimit" gorm:"column:down_speed_limit;default:0"`
 	SessionLimit   uint32 `json:"sessionLimit" gorm:"column:session_limit;default:0"`
+	SessionPeak    int64  `json:"-" gorm:"->;column:session_peak;default:0"`
 	ExpiryTime   int64  `json:"expiryTime" gorm:"column:expiry_time"`
 	Enable       bool   `json:"enable" gorm:"default:true"`
 	TgID         int64  `json:"tgId" gorm:"column:tg_id"`
@@ -894,6 +895,7 @@ func (ClientGroup) TableName() string { return "client_groups" }
 // escaped JSON-text string, matching the same convention Inbound uses for its
 // JSON-text columns. Empty storage renders as null.
 func (r ClientRecord) MarshalJSON() ([]byte, error) {
+	r.DownSpeedLimit = DownSpeedLimitFromRecord(&r)
 	type alias ClientRecord
 	return json.Marshal(struct {
 		alias

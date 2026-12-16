@@ -832,6 +832,7 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 	}
 	defer s.xrayAPI.Close()
 
+	localSessions.collect(&s.xrayAPI)
 	traffic, clientTraffic, err := s.xrayAPI.GetTraffic()
 	if err != nil {
 		logger.Debug("Failed to fetch Xray traffic:", err)
@@ -1020,6 +1021,7 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			logger.Info("Xray config changes applied through the core API, no restart needed")
 			return nil
 		}
+		flushSessionsBeforeStop()
 		_ = p.Stop()
 	}
 
@@ -1172,6 +1174,7 @@ func (s *XrayService) StopXray() error {
 	isManuallyStopped.Store(true)
 	logger.Debug("Attempting to stop Xray...")
 	if s.IsXrayRunning() {
+		flushSessionsBeforeStop()
 		return p.Stop()
 	}
 	return errors.New("xray is not running")
