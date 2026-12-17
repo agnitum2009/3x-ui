@@ -22,6 +22,15 @@ func TestParseSessionStatsDistinguishesUnsupportedAndIdle(t *testing.T) {
 	if got := parseSessionStats(stats)["alice"]; got.Active != 3 || got.Peak != 11 {
 		t.Fatalf("incorrect session counts: %+v", got)
 	}
+	// The sentinel arrives in map iteration order, not necessarily first.
+	reordered := []*statsService.Stat{
+		{Name: "sessions>>>active>>>alice", Value: 3},
+		{Name: "sessions>>>peak>>>alice", Value: 11},
+		{Name: "sessions>>>version", Value: 1},
+	}
+	if got := parseSessionStats(reordered)["alice"]; got.Active != 3 || got.Peak != 11 {
+		t.Fatalf("sentinel at tail broke parsing: %+v", got)
+	}
 }
 
 func TestUserDeviceLimit(t *testing.T) {
