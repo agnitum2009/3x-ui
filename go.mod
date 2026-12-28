@@ -116,5 +116,6 @@ require (
 
 // Custom Xray-core fork (based on upstream v26.7.11) adds per-direction
 // speed limits and per-client session limits via protocol.User fields and
-// JSON config parsing. Branch custom/ag-v26.7.11 on agnitum2009/Xray-core.
-replace github.com/xtls/xray-core => github.com/agnitum2009/Xray-core v0.0.0-20261217091804-fdc6cddcd925
+// JSON config parsing, plus S20P Vision performance optimizations.
+// Branch perf/s20p-v26711 on agnitum2009/Xray-core.
+replace github.com/xtls/xray-core => github.com/agnitum2009/Xray-core v0.0.0-20261228130641-aef544765181
