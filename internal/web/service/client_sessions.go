@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,6 +49,8 @@ func (m *sessionMonitor) collect(api *xray.XrayAPI) {
 	}
 }
 
+// record persists m.pending peaks with one prepared statement per serialized
+// transaction. It never locks m.mu because collect already holds m.mu.
 func (m *sessionMonitor) record(users map[string]xray.SessionCounts) error {
 	previous := m.latest.Load()
 	for email, counts := range users {
@@ -63,17 +66,36 @@ func (m *sessionMonitor) record(users map[string]xray.SessionCounts) error {
 	if len(m.pending) == 0 {
 		return nil
 	}
+
+	emails := make([]string, 0, len(m.pending))
+	peakByEmail := make(map[string]int64, len(m.pending))
+	for email, peak := range m.pending {
+		emails = append(emails, email)
+		peakByEmail[email] = peak
+	}
+	slices.Sort(emails)
+
 	err := runSerializedTx(func(tx *gorm.DB) error {
-		for email, peak := range m.pending {
-			if err := tx.Table("clients").Where("email = ? AND session_peak < ?", email, peak).
-				UpdateColumn("session_peak", peak).Error; err != nil {
-				return err
+		stmt, prepErr := tx.Statement.ConnPool.PrepareContext(tx.Statement.Context,
+			"UPDATE clients SET session_peak = ? WHERE email = ? AND session_peak < ?")
+		if prepErr != nil {
+			return prepErr
+		}
+		defer func() { _ = stmt.Close() }()
+		for _, email := range emails {
+			peak := peakByEmail[email]
+			if _, execErr := stmt.ExecContext(tx.Statement.Context, peak, email, peak); execErr != nil {
+				return execErr
 			}
 		}
 		return nil
 	})
 	if err == nil {
-		clear(m.pending)
+		for _, email := range emails {
+			if cur, ok := m.pending[email]; ok && cur <= peakByEmail[email] {
+				delete(m.pending, email)
+			}
+		}
 	}
 	return err
 }

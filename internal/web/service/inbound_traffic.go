@@ -103,78 +103,86 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		return nil
 	}
 
-	emails := make([]string, 0, len(traffics))
-	for _, traffic := range traffics {
-		emails = append(emails, traffic.Email)
+	trafficByEmail := make(map[string]*xray.ClientTraffic, len(traffics))
+	for _, t := range traffics {
+		if t != nil && t.Email != "" {
+			trafficByEmail[t.Email] = t
+		}
 	}
-	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(traffics))
-	// Match purely by email. client_traffics is email-keyed (one shared row per
-	// email regardless of how many inbounds the client is attached to), and these
-	// emails come from the local xray's report, so they always belong to a client
-	// attached to a local inbound. The old `inbound_id NOT IN (node inbounds)`
-	// filter dropped the local traffic of a client attached to both a node and the
-	// mother inbound whenever the node inbound happened to be attached first — its
-	// shared row then carried the node inbound's id (AddClientStat uses OnConflict
-	// DoNothing and never refreshes it), so the local poll skipped it entirely.
-	err = tx.Model(xray.ClientTraffic{}).
-		Where("email IN (?)", emails).
-		Find(&dbClientTraffics).Error
-	if err != nil {
-		return err
-	}
-
-	// Avoid empty slice error
-	if len(dbClientTraffics) == 0 {
+	if len(trafficByEmail) == 0 {
 		return nil
 	}
 
-	dbClientTraffics, convertedExpiryByEmail, err := s.adjustTraffics(tx, dbClientTraffics)
-	if err != nil {
-		return err
+	allEmails := make([]string, 0, len(trafficByEmail))
+	for email := range trafficByEmail {
+		allEmails = append(allEmails, email)
+	}
+	slices.Sort(allEmails)
+
+	// Only delayed-start rows (negative expiry) need adjustment. Querying just
+	// those columns and rows avoids materializing every polled client_traffics row.
+	var negativeRows []*xray.ClientTraffic
+	for _, batch := range chunkStrings(allEmails, sqliteMaxVars) {
+		var page []*xray.ClientTraffic
+		err = tx.Model(xray.ClientTraffic{}).
+			Select("email", "expiry_time").
+			Where("email IN ? AND expiry_time < 0", batch).
+			Find(&page).Error
+		if err != nil {
+			return err
+		}
+		negativeRows = append(negativeRows, page...)
 	}
 
-	// Index by email for O(N) merge.
-	trafficByEmail := make(map[string]*xray.ClientTraffic, len(traffics))
-	for i := range traffics {
-		if traffics[i] != nil {
-			trafficByEmail[traffics[i].Email] = traffics[i]
-		}
-	}
-	now := time.Now().UnixMilli()
-	// Use atomic per-row UPDATE instead of read-modify-write Save. tx.Save
-	// issues UPDATEs in slice order, which varies between concurrent callers;
-	// on PostgreSQL two transactions locking the same rows in opposite order
-	// deadlock. An atomic "SET up = up + ?" never holds a row lock across a
-	// subsequent lock acquisition, so concurrent writers cannot deadlock.
-	for _, ct := range dbClientTraffics {
-		t, ok := trafficByEmail[ct.Email]
-		if !ok || (t.Up == 0 && t.Down == 0) {
-			continue
-		}
-		if err = tx.Exec(
-			fmt.Sprintf(
-				`UPDATE client_traffics SET up = %s, down = %s, last_online = %s WHERE email = ?`,
-				database.ClampedAddExpr("up"),
-				database.ClampedAddExpr("down"),
-				database.GreatestExpr("last_online", "?"),
-			),
-			t.Up, t.Down, now, ct.Email,
-		).Error; err != nil {
-			logger.Warning("AddClientTraffic update data ", err)
+	var convertedExpiryByEmail map[string]int64
+	if len(negativeRows) > 0 {
+		_, convertedExpiryByEmail, err = s.adjustTraffics(tx, negativeRows)
+		if err != nil {
+			return err
 		}
 	}
 
-	// adjustTraffics converts delayed-start rows (negative ExpiryTime → absolute
-	// deadline) in-memory. Persist that conversion now since the traffic UPDATE
-	// above only touches up/down/last_online. Only converted emails are written:
-	// updating every polled row issued one no-op UPDATE per active client per
-	// poll. Sorted order keeps concurrent writers lock-compatible on Postgres.
 	for _, email := range slices.Sorted(maps.Keys(convertedExpiryByEmail)) {
 		if err = tx.Exec(
 			`UPDATE client_traffics SET expiry_time = ? WHERE email = ? AND expiry_time < 0`,
 			convertedExpiryByEmail[email], email,
 		).Error; err != nil {
 			logger.Warning("AddClientTraffic update expiry_time ", err)
+		}
+	}
+
+	activeEmails := make([]string, 0, len(allEmails))
+	for _, email := range allEmails {
+		t := trafficByEmail[email]
+		if t.Up != 0 || t.Down != 0 {
+			activeEmails = append(activeEmails, email)
+		}
+	}
+	if len(activeEmails) == 0 {
+		return nil
+	}
+
+	// Reuse one prepared statement for active point updates; sorted order keeps
+	// lock order stable and WHERE email = ? only touches existing rows.
+	// Prepare once per poll and reuse the statement over index-seek point updates,
+	// avoiding per-row GORM callback/statement rebuild and per-row SQL parsing.
+	query := fmt.Sprintf(
+		"UPDATE client_traffics SET up = %s, down = %s, last_online = %s WHERE email = ?",
+		database.ClampedAddExpr("up"),
+		database.ClampedAddExpr("down"),
+		database.GreatestExpr("last_online", "?"),
+	)
+	stmt, prepErr := tx.Statement.ConnPool.PrepareContext(tx.Statement.Context, query)
+	if prepErr != nil {
+		return prepErr
+	}
+	defer func() { _ = stmt.Close() }()
+
+	now := time.Now().UnixMilli()
+	for _, email := range activeEmails {
+		t := trafficByEmail[email]
+		if _, execErr := stmt.ExecContext(tx.Statement.Context, t.Up, t.Down, now, email); execErr != nil {
+			logger.Warning("AddClientTraffic update data ", execErr)
 		}
 	}
 
@@ -289,6 +297,16 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 	var traffics []*xray.ClientTraffic
 	now := time.Now().Unix() * 1000
 	var err, err1 error
+
+	// Cheap indexed probe first: when nothing is due for renewal, skip the
+	// three-table local-inbound join subquery entirely.
+	var probe []int
+	if err = tx.Raw("SELECT 1 FROM client_traffics WHERE reset > 0 AND expiry_time > 0 AND expiry_time <= ? LIMIT 1", now).Scan(&probe).Error; err != nil {
+		return false, 0, err
+	}
+	if len(probe) == 0 {
+		return false, 0, nil
+	}
 
 	// Filter to clients that have at least one local inbound. Using
 	// client_traffics.inbound_id is wrong: it goes stale after an inbound is

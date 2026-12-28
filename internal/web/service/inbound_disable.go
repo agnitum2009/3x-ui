@@ -19,15 +19,18 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 	now := time.Now().Unix() * 1000
 	needRestart := false
 
+	var tags []string
+	err := tx.Table("inbounds").
+		Select("inbounds.tag").
+		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+		Scan(&tags).Error
+	if err != nil {
+		return false, 0, err
+	}
+	if len(tags) == 0 {
+		return false, 0, nil
+	}
 	if p != nil {
-		var tags []string
-		err := tx.Table("inbounds").
-			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
-			Scan(&tags).Error
-		if err != nil {
-			return false, 0, err
-		}
 		_ = s.xrayApi.Init(p.GetAPIPort())
 		for _, tag := range tags {
 			err1 := s.xrayApi.DelInbound(tag)
@@ -44,9 +47,7 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 	result := tx.Model(model.Inbound{}).
 		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
 		Update("enable", false)
-	err := result.Error
-	count := result.RowsAffected
-	return needRestart, count, err
+	return needRestart, result.RowsAffected, result.Error
 }
 
 // depletedClientsCond matches clients that exhausted their quota or expired.
@@ -88,6 +89,7 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 
 	var depletedRows []xray.ClientTraffic
 	err := tx.Model(xray.ClientTraffic{}).
+		Select("id", "email").
 		Where(cond+" AND enable = ?", now, true).
 		Find(&depletedRows).Error
 	if err != nil {
@@ -113,16 +115,20 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 	}
 	var targets []target
 	if len(depletedEmails) > 0 {
-		err = tx.Raw(`
-			SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
-			       inbounds.tag AS tag, clients.email AS email
-			FROM clients
-			JOIN client_inbounds ON client_inbounds.client_id = clients.id
-			JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
-			WHERE clients.email IN ?
-		`, depletedEmails).Scan(&targets).Error
-		if err != nil {
-			return false, 0, err
+		for _, batch := range chunkStrings(depletedEmails, sqlInChunk) {
+			var page []target
+			err = tx.Raw(`
+				SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
+				       inbounds.tag AS tag, clients.email AS email
+				FROM clients
+				JOIN client_inbounds ON client_inbounds.client_id = clients.id
+				JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
+				WHERE clients.email IN ?
+			`, batch).Scan(&page).Error
+			if err != nil {
+				return false, 0, err
+			}
+			targets = append(targets, page...)
 		}
 	}
 
@@ -183,10 +189,12 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 	}
 
 	if len(depletedEmails) > 0 {
-		if err := tx.Model(&model.ClientRecord{}).
-			Where("email IN ?", depletedEmails).
-			Updates(map[string]any{"enable": false, "updated_at": now}).Error; err != nil {
-			logger.Warning("disableInvalidClients update clients.enable:", err)
+		for _, batch := range chunkStrings(depletedEmails, sqlInChunk) {
+			if err := tx.Model(&model.ClientRecord{}).
+				Where("email IN ?", batch).
+				Updates(map[string]any{"enable": false, "updated_at": now}).Error; err != nil {
+				logger.Warning("disableInvalidClients update clients.enable:", err)
+			}
 		}
 	}
 
