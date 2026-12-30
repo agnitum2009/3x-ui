@@ -118,4 +118,4 @@ require (
 // speed limits and per-client session limits via protocol.User fields and
 // JSON config parsing, plus S20P Vision performance optimizations.
 // Branch perf/s20p-v26711 on agnitum2009/Xray-core.
-replace github.com/xtls/xray-core => github.com/agnitum2009/Xray-core v0.0.0-20261228130641-aef544765181
+replace github.com/xtls/xray-core => github.com/agnitum2009/Xray-core v0.0.0-20261230085702-de92685c5eb3

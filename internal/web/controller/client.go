@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"strconv"
 	"strings"
 
@@ -138,11 +140,85 @@ func (a *ClientController) get(c *gin.Context) {
 	jsonObj(c, gin.H{"client": rec, "inboundIds": inboundIds, "externalLinks": externalLinks, "usedTraffic": usedTraffic}, nil)
 }
 
+const (
+	defaultNewClientUpSpeedLimit   uint64 = 5 * 1024 * 1024 // 5 MB/s
+	defaultNewClientDownSpeedLimit uint64 = 5 * 1024 * 1024 // 5 MB/s
+	defaultNewClientSessionLimit   uint32 = 200
+	defaultNewClientLimitIP        int    = 1
+)
+
+// applyNewClientLimitDefaults fills default per-client limits ONLY when the key
+// was omitted from the external create request's JSON body. Keys explicitly sent
+// (including 0 to mean unlimited) are always respected so a user's manual "0"
+// can never be overwritten back into a default on subsequent saves or restarts.
+func applyNewClientLimitDefaults(rawKeys map[string]bool, c *model.Client) {
+	if rawKeys == nil {
+		return
+	}
+	if !rawKeys["upSpeedLimit"] {
+		c.UpSpeedLimit = defaultNewClientUpSpeedLimit
+	}
+	if !rawKeys["downSpeedLimit"] {
+		c.DownSpeedLimit = defaultNewClientDownSpeedLimit
+	}
+	if !rawKeys["sessionLimit"] {
+		c.SessionLimit = defaultNewClientSessionLimit
+	}
+	if !rawKeys["limitIp"] {
+		c.LimitIP = defaultNewClientLimitIP
+	}
+}
+
+// readPayloadBodyAndKeys reads the request body (restoring it for ShouldBindJSON)
+// and returns the set of keys explicitly present in each item's "client" object.
+func readPayloadBodyAndKeys(c *gin.Context, bulk bool) ([]map[string]bool, bool) {
+	rawBody, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		return nil, false
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
+	if !bulk {
+		var obj struct {
+			Client map[string]json.RawMessage `json:"client"`
+		}
+		if err := json.Unmarshal(rawBody, &obj); err != nil || obj.Client == nil {
+			return nil, false
+		}
+		keys := make(map[string]bool, len(obj.Client))
+		for k := range obj.Client {
+			keys[k] = true
+		}
+		return []map[string]bool{keys}, true
+	}
+	var arr []struct {
+		Client map[string]json.RawMessage `json:"client"`
+	}
+	if err := json.Unmarshal(rawBody, &arr); err != nil {
+		return nil, false
+	}
+	out := make([]map[string]bool, len(arr))
+	for i, item := range arr {
+		if item.Client == nil {
+			return nil, false
+		}
+		keys := make(map[string]bool, len(item.Client))
+		for k := range item.Client {
+			keys[k] = true
+		}
+		out[i] = keys
+	}
+	return out, true
+}
+
 func (a *ClientController) create(c *gin.Context) {
+	rawKeys, okRaw := readPayloadBodyAndKeys(c, false)
 	var payload service.ClientCreatePayload
 	if err := c.ShouldBindJSON(&payload); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if okRaw && len(rawKeys) == 1 {
+		applyNewClientLimitDefaults(rawKeys[0], &payload.Client)
 	}
 	needRestart, err := a.clientService.Create(&a.inboundService, &payload)
 	if err != nil {
@@ -371,10 +447,16 @@ func (a *ClientController) bulkSetEnable(c *gin.Context, enable bool) {
 }
 
 func (a *ClientController) bulkCreate(c *gin.Context) {
+	rawKeysList, okRaw := readPayloadBodyAndKeys(c, true)
 	var payloads []service.ClientCreatePayload
 	if err := c.ShouldBindJSON(&payloads); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if okRaw && len(rawKeysList) == len(payloads) {
+		for i := range payloads {
+			applyNewClientLimitDefaults(rawKeysList[i], &payloads[i].Client)
+		}
 	}
 	result, needRestart, err := a.clientService.BulkCreate(&a.inboundService, payloads)
 	if err != nil {
