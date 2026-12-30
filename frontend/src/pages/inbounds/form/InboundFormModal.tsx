@@ -44,6 +44,8 @@ import { HysteriaStreamSettingsSchema } from '@/schemas/protocols/stream/hysteri
 import { createHysteriaTlsSettingsWithDefaultCert } from '@/lib/xray/inbound-tls-defaults';
 import { VLESS_AUTH_LABEL_KEYS, vlessEncryptionAuthKind } from '@/lib/xray/vless-encryption';
 import { SniffingSchema } from '@/schemas/primitives/sniffing';
+import { RealityStreamSettingsSchema } from '@/schemas/protocols/security/reality';
+import { DEFAULT_INBOUND_PORT, buildDefaultRealitySettings } from './default-inbound-preset';
 import { TcpStreamSettingsSchema } from '@/schemas/protocols/stream/tcp';
 import { KcpStreamSettingsSchema } from '@/schemas/protocols/stream/kcp';
 import { WsStreamSettingsSchema } from '@/schemas/protocols/stream/ws';
@@ -151,11 +153,12 @@ function buildAddModeValues(): InboundFormValues {
     settings,
     streamSettings: {
       network: 'tcp',
-      security: 'none',
+      security: 'reality',
       tcpSettings: TcpStreamSettingsSchema.parse({ header: { type: 'none' } }),
+      realitySettings: RealityStreamSettingsSchema.parse(buildDefaultRealitySettings()),
     },
-    sniffing: SniffingSchema.parse({}),
-    port: RandomUtil.randomInteger(10000, 60000),
+    sniffing: SniffingSchema.parse({ enabled: false }),
+    port: DEFAULT_INBOUND_PORT,
     listen: '',
     tag: '',
     enable: true,
@@ -379,6 +382,24 @@ export default function InboundFormModal({
     } else {
       loadFallbacks(null);
     }
+
+    // Add mode: keep the fixed baseline parameters while generating a fresh
+    // X25519 keypair dynamically (never reuse a persisted secret in defaults).
+    let cancelled = false;
+    if (mode === 'add') {
+      HttpUtil.get('/panel/api/server/getNewX25519Cert')
+        .then((msg) => {
+          if (cancelled || !msg?.success) return;
+          const obj = msg.obj as { privateKey?: string; publicKey?: string } | undefined;
+          if (!obj?.privateKey || !obj?.publicKey) return;
+          setV('streamSettings.realitySettings.privateKey', obj.privateKey);
+          setV('streamSettings.realitySettings.settings.publicKey', obj.publicKey);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
 
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [open, mode, dbInbound, methods]);

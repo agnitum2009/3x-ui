@@ -144,7 +144,7 @@ const (
 	defaultNewClientUpSpeedLimit   uint64 = 5 * 1024 * 1024 // 5 MB/s
 	defaultNewClientDownSpeedLimit uint64 = 5 * 1024 * 1024 // 5 MB/s
 	defaultNewClientSessionLimit   uint32 = 200
-	defaultNewClientLimitIP        int    = 1
+	defaultNewClientLimitIP        int    = 2
 )
 
 // applyNewClientLimitDefaults fills default per-client limits ONLY when the key

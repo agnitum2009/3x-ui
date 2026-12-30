@@ -5,7 +5,7 @@ import type { MessageInstance } from 'antd/es/message/interface';
 
 import { HttpUtil, RandomUtil } from '@/utils';
 import { createTlsSettingsWithDefaultCert } from '@/lib/xray/inbound-tls-defaults';
-import { RealityStreamSettingsSchema } from '@/schemas/protocols/security/reality';
+import { buildDefaultRealitySettings } from './default-inbound-preset';
 import type { InboundFormValues } from '@/schemas/forms/inbound-form';
 import type { RealityScanResult } from '@/generated/types';
 
@@ -283,15 +283,10 @@ export function useSecurityActions({ methods, setSaving, messageApi, nodeId, set
       cleaned.tlsSettings = createTlsSettingsWithDefaultCert();
     }
     if (next === 'reality') {
-      const reality = RealityStreamSettingsSchema.parse({}) as Record<string, unknown>;
-      reality.target = '';
-      reality.serverNames = [];
-      reality.shortIds = RandomUtil.randomShortIds().split(',').map((s) => s.trim()).filter(Boolean);
-      cleaned.realitySettings = reality;
+      cleaned.realitySettings = buildDefaultRealitySettings() as unknown as Record<string, unknown>;
     }
     setValue('streamSettings', cleaned);
     if (next === 'reality') {
-      randomizeSpiderX();
       try {
         const msg = await HttpUtil.get('/panel/api/server/getNewX25519Cert');
         if (msg?.success) {

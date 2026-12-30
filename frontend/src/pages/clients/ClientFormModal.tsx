@@ -119,7 +119,7 @@ const EMPTY: Values = {
   delayedStart: false,
   delayedDays: 0,
   reset: 0,
-  limitIp: 1,
+  limitIp: 2,
   upSpeedLimit: 5,
   downSpeedLimit: 5,
   sessionLimit: 200,
