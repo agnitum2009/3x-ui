@@ -32,7 +32,7 @@ const EMPTY: ClientBulkAddFormValues = {
   group: '',
   comment: '',
   flow: '',
-  limitIp: 0,
+  limitIp: 1,
   totalGB: 0,
   expiryTime: 0,
   reset: 0,
